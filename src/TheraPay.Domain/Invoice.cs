@@ -115,6 +115,21 @@ public class Invoice
         return new Result(true);
     }
 
+    public Result SetPatientData(InvoicePatientData patientData)
+    {
+        if (!IsEditable())
+            return new Result(false, "Issue is not editable anymore.");
+
+        if (patientData == null)
+            return new Result(false, "Patient data cannot be null.");
+
+        if (patientData.Id != PatientData.Id)
+            return new Result(false, "Patient ID cannot be changed.");
+
+        PatientData = patientData;
+        return new Result(true);
+    }
+
     private static bool InvoiceNumberFormatIsOk(string invoiceNumber, DateTime issueDate)
     {
         if (string.IsNullOrWhiteSpace(invoiceNumber) || invoiceNumber.Length != 11)
@@ -223,6 +238,7 @@ public sealed record InvoicePatientData
         ? ""
         : $"{PostalCode} {City}".Trim();
     public string Salutation { get; init; } = "";
+    public string ICD10Diagnosis { get; init; } = "";
 
     public static InvoicePatientData FromPatientData(Patient data)
     {
@@ -238,7 +254,9 @@ public sealed record InvoicePatientData
             PostalCode = data.Address?.PostalCode ?? "",
             City = data.Address?.City ?? "",
             Country = data.Address?.Country ?? "",
-            AddressAdditional = data.Address?.Additional ?? ""
+            AddressAdditional = data.Address?.Additional ?? "",
+            Salutation = data.Salutation,
+            ICD10Diagnosis = data.ICD10Diagnosis
         };
     }
 }

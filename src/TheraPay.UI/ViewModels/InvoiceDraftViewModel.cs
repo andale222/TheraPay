@@ -26,6 +26,7 @@ public sealed class InvoiceDraftViewModel : ViewModelBase
     public RelayCommand NavigateHomeWithoutSavingCommand { get; }
     public RelayCommand SaveAndNavigateHomeCommand { get; }
     public RelayCommand IssueInvoiceCommand { get; }
+    public RelayCommand ExportTestInvoiceCommand { get; }
 
     public string IssueActionText => "Rechnung ausstellen";
 
@@ -285,6 +286,13 @@ public sealed class InvoiceDraftViewModel : ViewModelBase
         set { if (_patientAddressAdditional != value) { _patientAddressAdditional = value; OnPropertyChanged(); } }
     }
 
+    private string _patientDiagnosis = "";
+    public string PatientDiagnosis
+    {
+        get => _patientDiagnosis;
+        set { if (_patientDiagnosis != value) { _patientDiagnosis = value; OnPropertyChanged(); } }
+    }
+
     public InvoiceDraftViewModel(
         BillingService billingService,
         IPatientRepository patientRepository,
@@ -304,6 +312,7 @@ public sealed class InvoiceDraftViewModel : ViewModelBase
         NavigateHomeWithoutSavingCommand = new RelayCommand(() => _nav.NavigateTo<HomeViewModel>());
         SaveAndNavigateHomeCommand = new RelayCommand(SaveAndNavigateHome);
         IssueInvoiceCommand = new RelayCommand(async () => await IssueInvoiceWithWarningAsync());
+        ExportTestInvoiceCommand = new RelayCommand(async () => await ExportTestInvoiceAsync());
 
         LoadDefaultsFromSession();
         LoadLatestDraft();
@@ -431,11 +440,45 @@ public sealed class InvoiceDraftViewModel : ViewModelBase
 
     private void SaveAndNavigateHome()
     {
+        ApplyPatientDraftToDraft();
         ApplyInvoiceDraftDetails();
         ApplyPracticeDraftToSession();
         _session.MarkUnsavedChanges();
         StatusMessage = "Draft-Daten gespeichert.";
         _nav.NavigateTo<HomeViewModel>();
+    }
+
+    private async Task ExportTestInvoiceAsync()
+    {
+        if (_currentDraft is null)
+        {
+            await _messageBox.ShowErrorAsync("Test-Rechnung exportieren", "Kein Draft verfuegbar.");
+            return;
+        }
+
+        try
+        {
+            var exportDirectory = await TryPreparePdfExportDirectoryAsync();
+            if (exportDirectory is null)
+            {
+                return;
+            }
+
+            ApplyPatientDraftToDraft();
+            ApplyInvoiceDraftDetails();
+            ApplyPracticeDraftToSession();
+
+            var testInvoiceNumber = "TEST";
+            var exportPath = Path.Combine(exportDirectory, BuildPdfFileName(testInvoiceNumber));
+            _invoiceExporter.Export(_currentDraft, exportPath, IncludeQrCode);
+
+            _session.MarkUnsavedChanges();
+            StatusMessage = $"Test-Rechnung wurde als PDF exportiert: {exportPath}";
+        }
+        catch (Exception ex)
+        {
+            await _messageBox.ShowErrorAsync("Test-Rechnung konnte nicht exportiert werden", ex.Message);
+        }
     }
 
     private async Task IssueInvoiceWithWarningAsync()
@@ -462,6 +505,7 @@ public sealed class InvoiceDraftViewModel : ViewModelBase
                 return;
             }
 
+            ApplyPatientDraftToDraft();
             ApplyInvoiceDraftDetails();
             ApplyPracticeDraftToSession();
 
@@ -591,6 +635,28 @@ public sealed class InvoiceDraftViewModel : ViewModelBase
         _session.PracticeData.DefaultPaymentTermDays = PaymentTermInDays;
     }
 
+    private void ApplyPatientDraftToDraft()
+    {
+        if (_currentDraft is null)
+        {
+            return;
+        }
+
+        var updatedPatientData = _currentDraft.PatientData with
+        {
+            Name = $"{PatientFirstName} {PatientLastName}".Trim(),
+            Street = PatientStreet,
+            HouseNumber = PatientHouseNumber,
+            PostalCode = PatientPostalCode,
+            City = PatientCity,
+            Country = string.IsNullOrWhiteSpace(PatientCountry) ? "" : PatientCountry,
+            AddressAdditional = string.IsNullOrWhiteSpace(PatientAddressAdditional) ? "" : PatientAddressAdditional,
+            ICD10Diagnosis = string.IsNullOrWhiteSpace(PatientDiagnosis) ? "" : PatientDiagnosis
+        };
+
+        _currentDraft.SetPatientData(updatedPatientData);
+    }
+
     private void MapPatientNameFromDraft(string fullName)
     {
         var parts = fullName.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -619,6 +685,7 @@ public sealed class InvoiceDraftViewModel : ViewModelBase
             var patient = _patientRepository.GetById(patientId);
             PatientFirstName = patient.FirstName;
             PatientLastName = patient.LastName;
+            PatientDiagnosis = patient.ICD10Diagnosis;
             if (patient.Address is not null)
             {
                 PatientStreet = patient.Address.Street;
@@ -627,6 +694,23 @@ public sealed class InvoiceDraftViewModel : ViewModelBase
                 PatientCity = patient.Address.City;
                 PatientCountry = patient.Address.Country ?? "";
                 PatientAddressAdditional = patient.Address.Additional ?? "";
+            }
+
+            // Aktualisiere auch den Draft mit den neuesten Patientendaten
+            if (_currentDraft is not null)
+            {
+                var updatedPatientData = _currentDraft.PatientData with
+                {
+                    Name = $"{patient.FirstName} {patient.LastName}".Trim(),
+                    Street = patient.Address?.Street ?? "",
+                    HouseNumber = patient.Address?.HouseNumber ?? "",
+                    PostalCode = patient.Address?.PostalCode ?? "",
+                    City = patient.Address?.City ?? "",
+                    Country = patient.Address?.Country ?? "",
+                    AddressAdditional = patient.Address?.Additional ?? "",
+                    ICD10Diagnosis = patient.ICD10Diagnosis
+                };
+                _currentDraft.SetPatientData(updatedPatientData);
             }
         }
         catch
@@ -643,6 +727,7 @@ public sealed class InvoiceDraftViewModel : ViewModelBase
         PatientCity = patientData.City;
         PatientCountry = patientData.Country;
         PatientAddressAdditional = patientData.AddressAdditional;
+        PatientDiagnosis = patientData.ICD10Diagnosis;
     }
 
     public sealed class InvoiceAppointmentRowVm
